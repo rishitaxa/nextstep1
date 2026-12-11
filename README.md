@@ -165,15 +165,6 @@ The official LinkedIn Jobs/Talent API is **partner-only** and not available for 
 
 **Students can:** Set up LinkedIn's own email job alerts manually (official, allowed).
 
-## LLM Cost Notes
-
-- **Embeddings:** ~$0.01-0.10 per 1K tokens depending on provider
-- **Matching explanations:** ~$0.001-0.01 per job (only top 20 matches per user)
-- **Ingestion understanding:** Only runs when fields are missing (~10-30% of jobs)
-- **Daily budget cap:** Set `LLM_DAILY_BUDGET_USD` (default $50)
-
-Estimated monthly cost for 10K active students, 50K jobs: **$200-800**
-
 ## Assumptions
 
 1. **Resume parsing:** Only text extraction (PDF, DOCX, TXT); no OCR for scanned PDFs
