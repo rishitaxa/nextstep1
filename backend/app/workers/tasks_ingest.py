@@ -29,6 +29,17 @@ settings = get_settings()
 logger = get_logger(__name__)
 
 
+def _run_async(coro):
+    """Run async function in Celery task."""
+    import asyncio
+    try:
+        loop = asyncio.get_event_loop()
+    except RuntimeError:
+        loop = asyncio.new_event_loop()
+        asyncio.set_event_loop(loop)
+    return loop.run_until_complete(coro)
+
+
 @shared_task(
     bind=True,
     autoretry_for=(Exception,),
@@ -39,8 +50,7 @@ logger = get_logger(__name__)
 )
 def ingest_all_sources(self):
     """Ingest jobs from all enabled sources."""
-    import asyncio
-    asyncio.run(_ingest_all_sources())
+    _run_async(_ingest_all_sources())
 
 
 async def _ingest_all_sources():
@@ -64,8 +74,7 @@ async def _ingest_all_sources():
 )
 def ingest_source(self, source_id: str):
     """Ingest jobs from a single source."""
-    import asyncio
-    asyncio.run(_ingest_source(source_id))
+    _run_async(_ingest_source(source_id))
 
 
 async def _ingest_source(source_id: str):

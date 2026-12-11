@@ -1,7 +1,7 @@
 """Job routes."""
 from __future__ import annotations
 
-from typing import Optional
+from typing import Optional, List
 
 from fastapi import APIRouter, Depends, HTTPException, Query, status
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -28,7 +28,7 @@ async def search_jobs(
     seniority: Optional[str] = Query(None),
     min_salary: Optional[int] = Query(None, ge=0),
     max_salary: Optional[int] = Query(None, ge=0),
-    skills: Optional[str] = Query(None, description="Comma-separated skills"),
+    skills: Optional[List[str]] = Query(None, description="Skills to filter by"),
     company: Optional[str] = Query(None),
     min_match_score: Optional[int] = Query(None, ge=0, le=100),
     limit: int = Query(20, ge=1, le=100),
@@ -39,9 +39,6 @@ async def search_jobs(
     """Search jobs with filters (public endpoint)."""
     feed_service = FeedService(db)
 
-    # Parse skills
-    skill_list = [s.strip() for s in skills.split(",")] if skills else None
-
     params = JobSearchParams(
         q=q,
         location=location,
@@ -50,7 +47,7 @@ async def search_jobs(
         seniority=seniority,
         min_salary=min_salary,
         max_salary=max_salary,
-        skills=skill_list,
+        skills=skills,
         company=company,
         min_match_score=min_match_score,
         limit=limit,

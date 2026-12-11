@@ -107,6 +107,13 @@ class Settings(BaseSettings):
         return [self.frontend_url]
 
     @property
+    def cookie_domain_effective(self) -> Optional[str]:
+        """Get effective cookie domain (None for localhost to work with browsers)."""
+        if self.is_production:
+            return self.cookie_domain
+        return None  # Browsers don't accept domain=localhost
+
+    @property
     def database_url_sync(self) -> str:
         """Convert async URL to sync for Alembic."""
         return self.database_url.replace("postgresql+asyncpg://", "postgresql://")

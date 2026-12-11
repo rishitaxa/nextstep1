@@ -10,13 +10,11 @@ An agentic job discovery, matching, and alert platform for students. Built with 
 └─────────────────────────────────────────────────────────────────────────────┘
 
 ┌──────────────┐     ┌──────────────┐     ┌──────────────┐     ┌──────────────┐
-│   Student    │────▶│   Frontend   │────▶│    Caddy     │────▶│     API      │
-│  (Browser)   │     │  (Next.js)   │     │  (Reverse    │     │  (FastAPI)   │
-└──────────────┘     └──────────────┘     │   Proxy,     │     └──────┬───────┘
-                                           │   HTTPS,     │            │
-                                           │   Headers)   │            │
-                                           └──────────────┘            │
-                                                                       ▼
+│   Student    │────▶│   Frontend   │────▶│     API      │
+│  (Browser)   │     │  (Next.js)   │     │  (FastAPI)   │
+└──────────────┘     └──────────────┘     └──────┬───────┘
+                                                  │
+                                                  ▼
 ┌──────────────┐     ┌──────────────┐     ┌──────────────┐     ┌──────────────┐
 │   Email      │◀───│  Notifier    │◀───│   Matching   │◀───│   Ingestion  │
 │  (SendGrid)  │     │  (Celery)    │     │  (LangGraph) │     │  (LangGraph) │
@@ -36,7 +34,16 @@ An agentic job discovery, matching, and alert platform for students. Built with 
                                            └──────────────┘
 ```
 
-## Quick Start (Local)
+## Quick Start (Local Development)
+
+### Prerequisites
+
+- **Python 3.12+**
+- **Node.js 20+** (with pnpm)
+- **PostgreSQL 16** with pgvector extension
+- **Redis 7+**
+
+### Setup
 
 ```bash
 # 1. Clone and enter directory
@@ -46,14 +53,39 @@ cd nextstep
 # 2. Copy environment file
 cp .env.example .env
 
-# 3. Start all services
-docker compose up --build -d
+# 3. Install backend dependencies
+cd backend
+pip install -e ".[dev]"
 
-# 4. Wait for services to be healthy (30-60 seconds), then visit:
-#    Frontend: http://localhost:3000
-#    API Docs: http://localhost:8000/docs
-#    API Health: http://localhost:8000/health
+# 4. Run database migrations
+alembic upgrade head
+
+# 5. Seed database with demo data
+python -m app.seed
+
+# 6. Start backend API (in one terminal)
+uvicorn app.main:app --host 0.0.0.0 --port 8000 --reload
+
+# 7. Start Celery worker (in another terminal)
+celery -A app.workers.celery_app worker --loglevel=info --concurrency=4
+
+# 8. Start Celery beat scheduler (in another terminal)
+celery -A app.workers.celery_app beat --loglevel=info --scheduler celery.beat.PersistentScheduler
+
+# 9. Install frontend dependencies (in another terminal)
+cd ../frontend
+pnpm install
+
+# 10. Start frontend dev server (in another terminal)
+pnpm run dev
 ```
+
+### Access Points
+
+- **Frontend**: http://localhost:3000
+- **API Docs**: http://localhost:8000/docs
+- **API Health**: http://localhost:8000/health
+- **API Ready**: http://localhost:8000/ready
 
 ### Demo Credentials (Development Only)
 
@@ -71,19 +103,19 @@ Password: DemoPass123!
 | Variable | Required | Description |
 |----------|----------|-------------|
 | `APP_ENV` | Yes | `development` or `production` |
-| `DATABASE_URL` | Yes | PostgreSQL connection string |
-| `REDIS_URL` | Yes | Redis connection string |
+| `DATABASE_URL` | Yes | PostgreSQL connection string (e.g., `postgresql+asyncpg://user:pass@localhost:5432/nextstep`) |
+| `REDIS_URL` | Yes | Redis connection string (e.g., `redis://localhost:6379/0`) |
 | `JWT_SECRET` | Yes | Access token secret (32+ chars, `openssl rand -hex 32`) |
 | `JWT_REFRESH_SECRET` | Yes | Refresh token secret (32+ chars) |
 | `ANTHROPIC_API_KEY` | No* | Anthropic API key for LLM agents |
 | `EMBEDDING_API_KEY` | No* | Embedding provider API key |
 | `SENDGRID_API_KEY` | No* | SendGrid API key for emails |
-| `FRONTEND_URL` | Yes | Frontend origin for CORS |
-| `COOKIE_DOMAIN` | Yes | Cookie domain (`localhost` or `.yourdomain.com`) |
+| `FRONTEND_URL` | Yes | Frontend origin for CORS (e.g., `http://localhost:3000`) |
+| `COOKIE_DOMAIN` | Yes | Cookie domain (`localhost` for dev) |
 
 *Optional for local development (deterministic fakes used). Required for production.
 
-See `.env.example` and `.env.production.example` for complete lists.
+See `.env.example` for complete list with generation commands.
 
 ## Adding a Job Source
 
@@ -98,9 +130,11 @@ See `.env.example` and `.env.production.example` for complete lists.
 }
 ```
 
-2. Restart the beat worker: `docker compose restart beat`
-
-3. Or trigger manually: `docker compose exec api python -c "from app.workers.tasks_ingest import ingest_source; ingest_source.delay('source-uuid')"`
+2. Trigger ingestion manually:
+```bash
+cd backend
+python -c "from app.workers.tasks_ingest import ingest_source; import asyncio; asyncio.run(ingest_source('source-uuid'))"
+```
 
 ### Supported Connectors
 
@@ -155,22 +189,36 @@ Estimated monthly cost for 10K active students, 50K jobs: **$200-800**
 11. **Partner connectors:** Indeed/Unstop require signed agreements and env secrets; refuse to start without them
 12. **Workday ToS:** Must explicitly set `tos_verdict="permitted"` and `tos_reviewed_on` date
 13. **Timezone:** All internal timestamps UTC; user timezone only for notification scheduling
-14. **HTTPS:** Caddy handles automatic Let's Encrypt; no manual cert management
+14. **HTTPS:** Use a reverse proxy (nginx, Caddy) for production HTTPS
 15. **Secrets:** Never in repo; app refuses to start in production with default/empty JWT secrets
 
 ## Troubleshooting
 
 | Issue | Check |
 |-------|-------|
-| Services won't start | `docker compose logs -f`; check port conflicts (5432, 6379, 8000, 3000) |
-| Database connection failed | `docker compose exec db pg_isready -U nextstep` |
-| Migrations failed | `docker compose exec api alembic upgrade head` |
-| No jobs appearing | Check beat logs: `docker compose logs beat`; verify sources.json |
-| No matches | Run matching manually: `docker compose exec api python -c "from app.workers.tasks_match import match_all_users; match_all_users.delay()"` |
+| API won't start | Check Python dependencies, DATABASE_URL, REDIS_URL |
+| Database connection failed | `psql -U nextstep -d nextstep -c "SELECT 1"` |
+| Migrations failed | `alembic upgrade head` in backend directory |
+| No jobs appearing | Check beat logs; verify sources.json enabled sources |
+| No matches | Run matching manually: `python -c "from app.workers.tasks_match import match_all_users; import asyncio; asyncio.run(match_all_users())"` |
 | Emails not sending | Check SendGrid API key; verify sender domain; check API logs |
 | High LLM costs | Set `LLM_DAILY_BUDGET_USD`; check ingestion_runs table for llm_cost |
-| Certificate not issued | Check Caddy logs; ensure DNS A records point to VPS; ports 80/443 open |
+| Frontend won't start | `pnpm install` in frontend directory; check Node.js version |
+
+## Available Commands (Makefile)
+
+```bash
+make install        # Install all dependencies
+make migrate        # Run database migrations
+make seed           # Seed database with demo data
+make dev-backend    # Start backend with hot reload
+make dev-frontend   # Start frontend with hot reload
+make dev-worker     # Start Celery worker
+make dev-beat       # Start Celery beat scheduler
+make test           # Run all tests
+make lint           # Run linters
+```
 
 ## License
 
-MIT License - see LICENSE file for details."# nextstep1" 
+MIT License - see LICENSE file for details.

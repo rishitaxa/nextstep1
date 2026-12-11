@@ -8,7 +8,7 @@ from uuid import UUID
 
 from celery import shared_task
 from pgvector.sqlalchemy import Vector
-from sqlalchemy import select, func
+from sqlalchemy import select, func, or_
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.db import async_session_maker
@@ -27,6 +27,17 @@ from app.workers.celery_app import celery_app
 logger = get_logger(__name__)
 
 
+def _run_async(coro):
+    """Run async function in Celery task."""
+    import asyncio
+    try:
+        loop = asyncio.get_event_loop()
+    except RuntimeError:
+        loop = asyncio.new_event_loop()
+        asyncio.set_event_loop(loop)
+    return loop.run_until_complete(coro)
+
+
 @shared_task(
     bind=True,
     autoretry_for=(Exception,),
@@ -37,8 +48,7 @@ logger = get_logger(__name__)
 )
 def match_all_users(self):
     """Match all users against new jobs."""
-    import asyncio
-    asyncio.run(_match_all_users())
+    _run_async(_match_all_users())
 
 
 async def _match_all_users():
@@ -65,8 +75,7 @@ async def _match_all_users():
 )
 def rematch_user(self, user_id: str):
     """Re-match a specific user (triggered on profile change)."""
-    import asyncio
-    asyncio.run(_rematch_user(user_id))
+    _run_async(_rematch_user(user_id))
 
 
 async def _rematch_user(user_id: str):
@@ -119,12 +128,13 @@ async def _match_user(db: AsyncSession, user_id: UUID, profile: Profile):
 
     # Location filter
     if profile.preferred_locations and not profile.remote_ok:
+        from sqlalchemy import or_
         location_conditions = []
         for loc in profile.preferred_locations:
             location_conditions.append(Job.city.ilike(f"%{loc}%"))
             location_conditions.append(Job.country.ilike(f"%{loc}%"))
         if location_conditions:
-            query = query.where(func.array_to_string(location_conditions, " OR "))
+            query = query.where(or_(*location_conditions))
 
     # Remote ok
     if profile.remote_ok:

@@ -111,7 +111,7 @@ def upgrade() -> None:
         sa.Column("last_seen_at", sa.DateTime(timezone=True), nullable=False, server_default=sa.func.now()),
         sa.Column("is_active", sa.Boolean, nullable=False, server_default=sa.true()),
         sa.Column("raw", postgresql.JSONB, nullable=False, server_default="{}"),
-        sa.Column("embedding", sa.ARRAY(sa.Float), nullable=True),  # Will be vector(1536)
+        # embedding will be added as vector(1536) after vector extension is created
         sa.Column("search_tsv", sa.Text, nullable=True),
     )
     op.create_unique_constraint("uq_jobs_source_external", "jobs", ["source_id", "external_id"])
@@ -199,16 +199,31 @@ def upgrade() -> None:
     op.create_index("ix_ingestion_runs_source_started", "ingestion_runs", ["source_id", "started_at"])
     op.create_index("ix_ingestion_runs_status", "ingestion_runs", ["status"])
 
-    # Convert embedding columns to vector type (requires pgvector extension)
-    op.execute("ALTER TABLE profiles ALTER COLUMN profile_embedding TYPE vector(1536) USING profile_embedding::vector(1536)")
-    op.execute("ALTER TABLE jobs ALTER COLUMN embedding TYPE vector(1536) USING embedding::vector(1536)")
+    # Add embedding columns as vector(1536) (requires pgvector extension)
+    op.execute("ALTER TABLE profiles ADD COLUMN profile_embedding vector(1536)")
+    op.execute("ALTER TABLE jobs ADD COLUMN embedding vector(1536)")
 
     # Create HNSW indexes for vector similarity search
     op.execute("CREATE INDEX ix_profiles_profile_embedding_hnsw ON profiles USING hnsw (profile_embedding vector_cosine_ops)")
     op.execute("CREATE INDEX ix_jobs_embedding_hnsw ON jobs USING hnsw (embedding vector_cosine_ops)")
 
-    # Create GIN index for full-text search
-    op.execute("CREATE INDEX ix_jobs_search_tsv_gin ON jobs USING gin (to_tsvector('english', coalesce(title, '') || ' ' || coalesce(description, '')))")
+    # Create GIN index for full-text search on search_tsv column
+    op.execute("CREATE INDEX ix_jobs_search_tsv_gin ON jobs USING gin (search_tsv)")
+    # Create trigger to update search_tsv automatically
+    op.execute("""
+        CREATE OR REPLACE FUNCTION update_job_search_tsv()
+        RETURNS trigger AS $$
+        BEGIN
+            NEW.search_tsv := to_tsvector('english', coalesce(NEW.title, '') || ' ' || coalesce(NEW.description, ''));
+            RETURN NEW;
+        END
+        $$ LANGUAGE plpgsql;
+    """)
+    op.execute("""
+        CREATE TRIGGER trigger_update_job_search_tsv
+        BEFORE INSERT OR UPDATE ON jobs
+        FOR EACH ROW EXECUTE FUNCTION update_job_search_tsv();
+    """)
 
 
 def downgrade() -> None:

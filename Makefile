@@ -1,76 +1,79 @@
-.PHONY: help up down logs test lint seed migrate prod-up prod-deploy backup restore clean
+.PHONY: help install test lint seed migrate dev-backend dev-frontend dev-worker dev-beat clean
 
 # Default target
 help:
 	@echo "NextStep - Available commands:"
 	@echo ""
-	@echo "Local Development:"
-	@echo "  make up          - Start all services (docker compose up --build)"
-	@echo "  make down        - Stop all services"
-	@echo "  make logs        - Follow logs from all services"
-	@echo "  make test        - Run all tests (backend + frontend)"
-	@echo "  make lint        - Run linters (ruff, mypy, eslint)"
-	@echo "  make seed        - Seed database with demo data"
-	@echo "  make migrate     - Run database migrations"
+	@echo "Setup:"
+	@echo "  make install        - Install all dependencies (backend + frontend)"
 	@echo ""
-	@echo "Production:"
-	@echo "  make prod-up     - Start production stack (docker compose -f docker-compose.prod.yml up -d)"
-	@echo "  make prod-deploy - Deploy to production server (runs scripts/deploy.sh)"
-	@echo "  make backup      - Run backup script"
-	@echo "  make restore     - Restore from backup (requires BACKUP_FILE=path)"
+	@echo "Database:"
+	@echo "  make migrate        - Run database migrations"
+	@echo "  make seed           - Seed database with demo data"
+	@echo ""
+	@echo "Development Servers:"
+	@echo "  make dev-backend    - Start backend API with hot reload (port 8000)"
+	@echo "  make dev-frontend   - Start frontend dev server (port 3000)"
+	@echo "  make dev-worker     - Start Celery worker"
+	@echo "  make dev-beat       - Start Celery beat scheduler"
+	@echo ""
+	@echo "Testing & Quality:"
+	@echo "  make test           - Run all tests (backend + frontend)"
+	@echo "  make lint           - Run linters (ruff, mypy, eslint)"
 	@echo ""
 	@echo "Utilities:"
-	@echo "  make clean       - Remove all containers, volumes, and build cache"
+	@echo "  make clean          - Remove build artifacts and cache"
 
-# Local Development
-up:
-	docker compose up --build -d
-	@echo ""
-	@echo "Services starting... Wait a moment then visit:"
-	@echo "  Frontend: http://localhost:3000"
-	@echo "  API Docs: http://localhost:8000/docs"
-	@echo "  API Health: http://localhost:8000/health"
+# Setup
+install:
+	@echo "Installing backend dependencies..."
+	cd backend && pip install -e ".[dev]"
+	@echo "Installing frontend dependencies..."
+	cd frontend && pnpm install
 
-down:
-	docker compose down
+# Database
+migrate:
+	cd backend && alembic upgrade head
 
-logs:
-	docker compose logs -f
+seed:
+	cd backend && python -m app.seed
 
+# Development Servers
+dev-backend:
+	cd backend && uvicorn app.main:app --host 0.0.0.0 --port 8000 --reload
+
+dev-frontend:
+	cd frontend && pnpm run dev
+
+dev-worker:
+	cd backend && celery -A app.workers.celery_app worker --loglevel=info --concurrency=4
+
+dev-beat:
+	cd backend && celery -A app.workers.celery_app beat --loglevel=info --scheduler celery.beat.PersistentScheduler
+
+# Testing & Quality
 test:
 	@echo "Running backend tests..."
-	docker compose exec -T api pytest -v
-	@echo "Running frontend checks..."
-	docker compose exec -T web npm run test 2>/dev/null || echo "Frontend tests not configured yet"
+	cd backend && pytest -v
+	@echo "Running frontend tests..."
+	cd frontend && pnpm run test 2>/dev/null || echo "Frontend tests not configured"
 
 lint:
 	@echo "Running backend linters..."
-	docker compose exec -T api ruff check .
-	docker compose exec -T api mypy app --ignore-missing-imports 2>/dev/null || true
+	cd backend && ruff check .
+	cd backend && mypy app --ignore-missing-imports 2>/dev/null || true
 	@echo "Running frontend linters..."
-	docker compose exec -T web npm run lint 2>/dev/null || echo "Frontend lint not configured yet"
+	cd frontend && pnpm run lint 2>/dev/null || echo "Frontend lint not configured"
 
-seed:
-	docker compose exec -T api python -m app.seed
-
-migrate:
-	docker compose exec -T api alembic upgrade head
-
-# Production
-prod-up:
-	docker compose -f docker-compose.prod.yml --env-file .env.production up -d --build
-
-prod-deploy:
-	./scripts/deploy.sh
-
-backup:
-	./scripts/backup.sh
-
-restore:
-	@if [ -z "$(BACKUP_FILE)" ]; then echo "Usage: make restore BACKUP_FILE=path/to/backup.sql.gz"; exit 1; fi
-	./scripts/restore.sh $(BACKUP_FILE)
-
+# Cleanup
 clean:
-	docker compose down -v --remove-orphans
-	docker compose -f docker-compose.prod.yml down -v --remove-orphans 2>/dev/null || true
-	docker system prune -f
+	@echo "Cleaning build artifacts..."
+	find . -type d -name "__pycache__" -exec rm -rf {} + 2>/dev/null || true
+	find . -type d -name ".pytest_cache" -exec rm -rf {} + 2>/dev/null || true
+	find . -type d -name ".mypy_cache" -exec rm -rf {} + 2>/dev/null || true
+	find . -type d -name ".ruff_cache" -exec rm -rf {} + 2>/dev/null || true
+	find . -type d -name "node_modules" -exec rm -rf {} + 2>/dev/null || true
+	find . -type d -name ".next" -exec rm -rf {} + 2>/dev/null || true
+	find . -type d -name "dist" -exec rm -rf {} + 2>/dev/null || true
+	find . -type d -name "build" -exec rm -rf {} + 2>/dev/null || true
+	@echo "Clean complete"

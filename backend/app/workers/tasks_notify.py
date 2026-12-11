@@ -13,11 +13,21 @@ from app.workers.celery_app import celery_app
 logger = get_logger(__name__)
 
 
+def _run_async(coro):
+    """Run async function in Celery task."""
+    import asyncio
+    try:
+        loop = asyncio.get_event_loop()
+    except RuntimeError:
+        loop = asyncio.new_event_loop()
+        asyncio.set_event_loop(loop)
+    return loop.run_until_complete(coro)
+
+
 @shared_task(bind=True, acks_late=True)
 def send_instant_alerts(self):
     """Send instant email alerts (batched, max 1 per hour per user)."""
-    import asyncio
-    asyncio.run(_send_instant_alerts())
+    _run_async(_send_instant_alerts())
 
 
 async def _send_instant_alerts():
@@ -30,8 +40,7 @@ async def _send_instant_alerts():
 @shared_task(bind=True, acks_late=True)
 def send_daily_digest(self):
     """Send daily digest emails."""
-    import asyncio
-    asyncio.run(_send_daily_digest())
+    _run_async(_send_daily_digest())
 
 
 async def _send_daily_digest():
@@ -44,8 +53,7 @@ async def _send_daily_digest():
 @shared_task(bind=True, acks_late=True)
 def send_weekly_digest(self):
     """Send weekly digest emails."""
-    import asyncio
-    asyncio.run(_send_weekly_digest())
+    _run_async(_send_weekly_digest())
 
 
 async def _send_weekly_digest():
@@ -58,8 +66,7 @@ async def _send_weekly_digest():
 @shared_task(bind=True, acks_late=True)
 def cleanup_old_notifications(self):
     """Clean up old notifications."""
-    import asyncio
-    asyncio.run(_cleanup_old_notifications())
+    _run_async(_cleanup_old_notifications())
 
 
 async def _cleanup_old_notifications():

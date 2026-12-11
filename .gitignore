@@ -15,7 +15,6 @@ backend/dist/
 # Environment files
 .env
 .env.local
-.env.production
 .env.*.local
 
 # IDE
@@ -38,9 +37,6 @@ coverage/
 htmlcov/
 .coverage
 .pytest_cache/
-
-# Docker
-docker-compose.override.yml
 
 # Backups
 backups/
